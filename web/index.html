@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Motion Taker</title>
+<link rel="stylesheet" href="/ui/style.css">
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script></head>
+<body>
+<header><div class="mark" aria-hidden="true">↗</div><strong>Motion Taker</strong><span class="divider"></span><nav class="workspace-tabs" role="tablist" aria-label="추출 작업"><button role="tab" id="tab-main" aria-selected="true" aria-controls="main-workspace">전신 모션</button><button role="tab" id="tab-custom" aria-selected="false" aria-controls="custom-workspace" tabindex="-1">사용자 지정 관절</button></nav></header>
+<main id="main-workspace" role="tabpanel" aria-labelledby="tab-main">
+<div class="intro"><div><h1>영상에서 캐릭터 모션으로</h1><p>영상 속 사람의 전신 동작을 캐릭터의 뼈대에 적용하세요.</p></div><div class="extract-controls"><div class="motion-modes" role="group" aria-label="모션 적용 방식"><div class="mode-option"><button id="mode-direction" aria-pressed="true" aria-describedby="tip-direction">관절 방향 기준</button><span class="mode-tooltip" id="tip-direction" role="tooltip">영상에서 추정한 3D 관절을 이어 팔다리 방향을 구하고, 그 방향으로 캐릭터의 뼈를 돌려요.</span></div><div class="mode-option"><button id="mode-fit" aria-pressed="false" aria-describedby="tip-fit">캐릭터 뼈대 맞춤</button><span class="mode-tooltip" id="tip-fit" role="tooltip">캐릭터의 뼈 길이를 유지하며 영상의 3D 손목·발목 위치에 닿도록 팔꿈치·무릎을 함께 풀어요.</span></div><div class="mode-option"><button id="mode-projection" aria-pressed="false" aria-describedby="tip-projection">영상 위 뼈대 맞춤</button><span class="mode-tooltip" id="tip-projection" role="tooltip">캐릭터 뼈대를 영상에 투영하고, 화면의 관절점과 가까워지도록 회전을 보정해요. 맞춘 뼈대를 영상 위에서 볼 수 있어요.</span></div></div><label class="overlay-control" title="손이 잘 보이는 구간에서 손바닥 방향과 손가락 관절을 추가로 추정해요."><input id="hand-toggle" type="checkbox"> 손 모션 포함</label><label class="overlay-control" title="영상 속 골반의 높이 변화를 캐릭터의 상하 이동으로 적용해요."><input id="vertical-toggle" type="checkbox"> 상하 이동 포함</label><button id="extract" class="primary" disabled>모션 추출 <span aria-hidden="true">↗</span></button></div></div>
+<div class="workspace">
+<section class="panel" aria-labelledby="input-title">
+<div class="panel-head"><div><h2 id="input-title">입력 영상</h2><small id="source-name">선택된 영상 없음</small></div><div class="actions"><select id="video-sample" aria-label="테스트 영상"><option value="">테스트 영상 선택</option><option value="jumping-jacks.mp4">팔벌려뛰기</option><option value="squats.mp4">스쿼트</option><option value="arm-stretch.mp4">팔 스트레칭</option></select><button id="camera">웹캠 켜기</button><label class="button">영상 업로드<input id="video-file" type="file" accept=".mp4,.webm,.mov,.m4v" class="file"></label></div></div>
+<div class="screen video-screen"><video id="video" playsinline hidden></video><canvas id="skeleton-overlay" aria-hidden="true" hidden></canvas><canvas id="fitted-overlay" aria-hidden="true" hidden></canvas><div id="empty" class="empty"><span aria-hidden="true">▷</span><strong>동작을 담은 영상을 추가하세요</strong><small>MP4 · WebM · MOV · 최대 100MB</small></div></div>
+<div class="panel-foot video-tools"><button id="play" class="primary" disabled>함께 재생</button><button id="record" hidden>녹화 시작</button><span id="video-hint">웹캠으로 녹화하거나 영상 파일을 선택하세요.</span><label id="overlay-control" class="overlay-control" title="모션을 추출하면 검출한 관절을 영상에 표시할 수 있어요."><input id="overlay-toggle" type="checkbox" checked disabled> 검출 스켈레톤</label><label id="fitted-control" class="overlay-control fitted-label" hidden><input id="fitted-toggle" type="checkbox" checked> 맞춘 캐릭터 뼈대</label><a id="sample-source" class="asset-credit" target="_blank" rel="noopener" hidden>영상 출처</a></div>
+</section>
+<section class="panel" aria-labelledby="character-title">
+<div class="panel-head"><div><h2 id="character-title">캐릭터 미리보기</h2><small id="model-name">QuaterniusBase.glb</small></div><div class="actions"><select id="model-sample" aria-label="샘플 캐릭터"><option value="QuaterniusBase.glb">Quaternius Base</option><option value="QuaterniusSuperheroFemale.glb">Quaternius Superhero Female</option><option value="RiggedFigure.glb">Rigged Figure</option><option value="" hidden>업로드 모델</option></select><label class="button">GLB 교체<input id="model-file" type="file" accept=".glb" class="file"></label></div></div>
+<div class="screen" id="viewport" aria-label="3D 캐릭터 미리보기"><canvas id="rig-overlay" aria-hidden="true" hidden></canvas></div>
+<div class="panel-foot"><label class="overlay-control"><input type="checkbox" id="rig-toggle"> 캐릭터 뼈대</label><a class="asset-credit" href="/models/model-credits.md" target="_blank" rel="noopener">모델 출처</a><span>드래그로 회전 · 스크롤로 확대</span></div>
+<details id="mapping" class="mapping"><summary>관절 대응 · 뼈 지정 <span id="mapping-count"></span></summary>
+<div class="mapping-content"><p id="mapping-hint">부위를 고르면 양쪽 화면에 대응점이 노란색으로 표시돼요. 연결을 바꾸려면 캐릭터의 관절점을 클릭하세요.</p>
+<p class="joint-match" id="joint-match" aria-live="polite"></p><small id="joint-length" hidden></small>
+<div id="mapping-roles" class="mapping-roles"></div>
+<div class="mapping-picker"><label for="mapping-bone" id="mapping-label">뼈 이름</label><select id="mapping-bone"></select></div>
+<p id="mapping-feedback" role="status"></p></div></details>
+</section>
+</div>
+<section class="timeline" id="trim" hidden aria-labelledby="trim-title"><div class="timeline-head"><div><h2 id="trim-title">영상 타임라인</h2><small>양쪽 손잡이로 추출할 구간을 고르세요 · 최대 15초</small></div><output id="trim-duration"></output></div><div class="film-scroll" id="input-scroll"><div class="film-track" id="input-track" aria-label="입력 영상 타임라인"><div class="film-frames"></div><div class="film-shade before"></div><div class="film-shade after"></div><div class="film-selection"></div><div class="film-playhead"></div><button type="button" class="film-handle start" data-edge="start" aria-label="시작점"></button><button type="button" class="film-handle end" data-edge="end" aria-label="끝점"></button></div></div></section>
+<section class="timeline" aria-labelledby="timeline-title"><div class="timeline-head"><div><h2 id="timeline-title">모션 클립</h2><small id="clip-name">추출 결과 대기 중</small></div><div class="actions"><label class="overlay-control" title="크게 튀는 관절 회전을 줄이고 프레임 사이 움직임을 부드럽게 해요."><input id="smooth-toggle" type="checkbox" checked> 모션 부드럽게</label><button id="save" disabled>클립 저장</button></div></div><div id="clip-film" hidden><div class="film-scroll" id="output-scroll"><div class="film-track" id="output-track" aria-label="캐릭터 모션 타임라인"><div class="film-frames"></div><div class="film-shade before"></div><div class="film-shade after"></div><div class="film-selection"></div><div class="film-playhead"></div><button type="button" class="film-handle start" data-edge="start" aria-label="시작점"></button><button type="button" class="film-handle end" data-edge="end" aria-label="끝점"></button></div></div></div><div class="clip-range"><small id="clip-range"></small><output id="time">0.00 / 0.00초</output></div></section>
+<p id="status" role="status" aria-live="polite">정면에서 전신이 잘 보이는 3~5초 영상으로 시작해 보세요.</p>
+</main><main id="custom-workspace" role="tabpanel" aria-labelledby="tab-custom" hidden>
+<div class="intro"><div><h1>사용자 지정 관절 추출</h1><p>대상 유형을 선택하고, 영상에서 추적할 관절이나 특징점을 지정하세요.</p></div></div>
+<div class="workspace custom-workspace">
+<section class="panel" aria-labelledby="custom-input-title">
+<div class="panel-head"><div><h2 id="custom-input-title">입력 영상</h2><small id="custom-source-name">선택된 영상 없음</small></div><div class="actions"><select id="custom-sample" aria-label="사용자 지정 추출 테스트 영상"><option value="">테스트 영상 선택</option></select><a id="custom-sample-source" class="asset-credit" target="_blank" rel="noopener" hidden>출처</a><label class="button">영상 업로드<input id="custom-file" type="file" accept=".mp4,.webm,.mov,.m4v" class="file"></label></div></div>
+<div id="custom-screen" class="screen video-screen"><video id="custom-video" playsinline hidden></video><canvas id="custom-canvas" tabindex="0" aria-label="대상 선택 및 추적점 수정 화면" hidden></canvas><div id="custom-empty" class="empty"><span aria-hidden="true">▷</span><strong>영상을 추가하세요</strong></div></div>
+<div class="panel-foot custom-tools"><div class="custom-zoom" aria-label="정지 프레임 확대"><button id="custom-zoom-out" aria-label="영상 축소" disabled>−</button><button id="custom-zoom-reset" aria-label="영상 확대 초기화" disabled>100%</button><button id="custom-zoom-in" aria-label="영상 확대" title="정지 상태에서 확대 · Shift+드래그로 화면 이동" disabled>+</button></div><button id="custom-play" disabled>재생</button><button id="custom-back" disabled>이전 스텝</button><button id="custom-forward" disabled>다음 스텝</button><output id="custom-time">0.00초</output></div>
+</section>
+<section class="panel" aria-labelledby="custom-edit-title">
+<div class="panel-head"><div><h2 id="custom-edit-title">관절 편집</h2><small id="custom-anchor">기준 프레임 미선택</small></div></div>
+<div class="custom-edit">
+<label class="target-kind" for="custom-kind">대상 유형 <select id="custom-kind"><option value="human">사람</option><option value="animal">동물</option><option value="object">물체</option></select></label>
+<div class="actions custom-modes" role="group" aria-label="영상 편집 동작"><button id="custom-pick" aria-pressed="true">사람 선택</button><button id="custom-feature" aria-pressed="false" hidden disabled>특징점 편집 모드</button><button id="custom-correct" aria-pressed="false" disabled>관절점 이동</button><button id="custom-toggle-joint" aria-pressed="false" disabled>영상에서 관절 고르기</button></div>
+<p id="custom-instruction">영상을 멈추고 추적할 사람의 몸을 클릭하세요.</p>
+<div id="custom-joints" class="custom-joints"></div><div class="actions custom-groups" id="custom-groups"></div>
+<div class="actions custom-edit-buttons"><button id="custom-reset" disabled>관절 수정 초기화</button><button id="custom-extract" class="primary" disabled>선택 관절 추출</button></div>
+</div>
+</section>
+</div>
+<section class="timeline" id="custom-trim" hidden><div class="timeline-head"><div><h2>추출 구간</h2><small>기준 프레임을 포함해 최대 15초</small></div><output id="custom-range"></output></div><div class="film-scroll" id="custom-scroll"><div class="film-track" id="custom-track" aria-label="사용자 지정 추출 영상 타임라인"><div class="film-frames"></div><div class="film-shade before"></div><div class="film-shade after"></div><div class="film-selection"></div><div class="film-playhead"></div><button type="button" class="film-handle start" data-edge="start" aria-label="시작점"></button><button type="button" class="film-handle end" data-edge="end" aria-label="끝점"></button></div></div></section>
+<section class="timeline" id="custom-result" hidden><div class="timeline-head"><div><h2>선택 관절 결과</h2><small id="custom-result-info"></small></div><div class="actions"><button id="custom-save">관절 JSON 저장</button><button id="custom-apply">캐릭터에 적용</button></div></div></section>
+<p id="custom-status" role="status" aria-live="polite"></p>
+</main>
+<script type="module" src="/ui/main.js"></script></body></html>

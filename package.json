@@ -1,0 +1,17 @@
+{
+  "name": "motion-taker",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "python -m uvicorn app:app --host 127.0.0.1 --port 8000"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "private": true,
+  "dependencies": {
+    "three": "0.187.0"
+  }
+}
