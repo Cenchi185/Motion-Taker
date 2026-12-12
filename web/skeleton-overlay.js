@@ -10,6 +10,7 @@ const lines = [
 ];
 const indices = [...new Set(lines.flat())];
 
+// 재생 시간에 가장 가까운 관절 샘플을 찾습니다
 function nearestFrame(samples, time) {
   let low = 0, high = samples.length;
   while (low < high) {
@@ -23,10 +24,12 @@ function nearestFrame(samples, time) {
   return closest && Math.abs(closest[0] - time) <= 0.09 ? closest : null;
 }
 
+// 영상과 같은 위치에 관절을 그리는 오버레이를 만듭니다
 export function makeOverlay(canvas, video, toggle, style = {}) {
   const context = canvas.getContext('2d');
   let lastSample, lastWidth, lastHeight, lastSelection;
 
+  // 현재 프레임의 관절과 연결선 및 대응 표시를 그립니다
   return function update(samples, time, selection, connections = lines) {
     const enabled = Boolean(samples && toggle.checked && !video.hidden);
     canvas.hidden = !enabled;

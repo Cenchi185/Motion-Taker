@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import { drawJointLabel } from './joint-correspondence.js';
 
+// 캐릭터 화면의 뼈대 그리기와 선택 기능을 만듭니다
 export function makeRigPreview(viewport, camera, canvas) {
   const context = canvas.getContext('2d');
   const world = new Vector3();
@@ -8,6 +9,7 @@ export function makeRigPreview(viewport, camera, canvas) {
   let edges = [];
   let bones = [];
 
+  // 미리보기에 사용할 뼈와 연결을 설정합니다
   function setBones(next) {
     bones = next;
     const included = new Set(bones);
@@ -18,6 +20,7 @@ export function makeRigPreview(viewport, camera, canvas) {
     });
   }
 
+  // 현재 카메라로 뼈대를 화면에 그립니다
   function draw({enabled, mapped, selected, label}) {
     canvas.hidden = !enabled;
     points.clear();
@@ -73,6 +76,7 @@ export function makeRigPreview(viewport, camera, canvas) {
     if (selectedPoint && label) drawJointLabel(context, selectedPoint, label, width, height);
   }
 
+  // 포인터에 가까운 캐릭터 뼈를 선택합니다
   function pick(clientX, clientY) {
     const bounds = canvas.getBoundingClientRect();
     let nearest = null;

@@ -22,8 +22,10 @@ export const roles = {
   leftFoot: ['왼발', 'legjointl3', 'leftfoot', 'footl'],
   leftToe: ['왼발끝 (선택)', 'legjointl5', 'lefttoebase', 'toesl', 'toel', 'balll'],
 };
+// 벡터를 단위 길이로 정규화합니다
 const normalized = name => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
+// 캐릭터 리그에서 이름이 일치하는 뼈를 찾습니다
 export function findBone(bones, role) {
   for (const alias of roles[role].slice(1)) {
     const exact = bones.find(bone => normalized(bone.name) === alias);
@@ -41,6 +43,7 @@ export function findBone(bones, role) {
   return undefined;
 }
 
+// 지정한 뼈가 다른 뼈의 상위 계층인지 확인합니다
 function ancestor(parent, child) {
   for (let node = child?.parent; node; node = node.parent) {
     if (node === parent) return true;
@@ -56,18 +59,25 @@ const chains = [
   ['hips', 'chest'],
 ];
 
+// 리그에 필요한 뼈 매핑을 검증합니다
 export function validMapping(mapping) {
   const required = [...new Set(chains.flat())].map(role => mapping[role]);
   return required.every(Boolean) && new Set(required).size === required.length &&
     chains.every(chain => chain.slice(1).every((role, i) => ancestor(mapping[chain[i]], mapping[role])));
 }
 
+// 뼈의 월드 위치를 구합니다
 const position = bone => bone.getWorldPosition(new THREE.Vector3());
+// 뼈의 월드 회전을 구합니다
 const rotation = bone => bone.getWorldQuaternion(new THREE.Quaternion());
+// 두 위치의 중간점을 구합니다
 const midpoint = (a, b) => a.clone().lerp(b, 0.5);
+// 두 위치 사이의 변위를 구합니다
 const delta = (a, b) => b.clone().sub(a);
+// 두 점 사이의 방향을 구합니다
 const direction = (a, b) => delta(a, b).normalize();
 
+// 방향 벡터로 회전 계산용 좌표축을 만듭니다
 function basis(right, left, up) {
   const x = direction(right, left);
   const z = x.clone().cross(up).normalize();
@@ -76,6 +86,7 @@ function basis(right, left, up) {
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
 }
 
+// 팔다리의 방향과 굽힘 평면을 기준으로 좌표축을 만듭니다
 function limbBasis(axis, normal) {
   const side = normal.clone().cross(axis).normalize();
   return new THREE.Quaternion().setFromRotationMatrix(
@@ -83,6 +94,7 @@ function limbBasis(axis, normal) {
   );
 }
 
+// 팔다리 뼈와 기준 자세를 운동 사슬로 구성합니다
 function makeChain(thigh, shin, foot, indices, restHipsBasis, arm = false) {
   const from = position(thigh), mid = position(shin), tip = position(foot);
   const upper = direction(from, mid);
@@ -107,10 +119,12 @@ function makeChain(thigh, shin, foot, indices, restHipsBasis, arm = false) {
   };
 }
 
+// 벡터를 지정 평면에 투영합니다
 function projectOntoPlane(vector, axis) {
   return vector.addScaledVector(axis, -vector.dot(axis));
 }
 
+// 허벅지와 종아리 길이를 고려해 다리 위치를 풉니다
 function solveLeg(leg, joints, bodyBasis, time) {
   const [hip, knee, ankle] = leg.indices.map(index => joints[index]);
   const upper = direction(hip, knee);
@@ -142,6 +156,7 @@ function solveLeg(leg, joints, bodyBasis, time) {
   return [limbBasis(upper, normal), limbBasis(constrainedLower, normal)];
 }
 
+// 원본 관절 사슬의 길이를 계산합니다
 function sourceChainLength(frames, indices) {
   const lengths = [];
   for (const [, points] of frames) {
@@ -154,6 +169,7 @@ function sourceChainLength(frames, indices) {
   return lengths[Math.floor(lengths.length / 2)];
 }
 
+// 원본 팔다리 움직임을 캐릭터 뼈 길이에 맞춥니다
 function fitChain(chain, joints, torsoBasis, time) {
   const [root, middle, tip] = chain.indices.map(index => joints[index]);
   const offset = delta(root, tip);
@@ -198,9 +214,11 @@ function fitChain(chain, joints, torsoBasis, time) {
   return [limbBasis(upper, normal), limbBasis(lower, normal)];
 }
 
+// 영상 포즈를 캐릭터의 회전 애니메이션 클립으로 변환합니다
 export function makeClip(rig, map, data, method = 'direction') {
   if (!validMapping(map)) throw new Error('캐릭터의 전신 뼈 연결을 확인해 주세요.');
   rig.updateMatrixWorld(true);
+  // 기준 자세에서 몸통 방향을 구합니다
   const restTorso = (bone, right, left, up) => {
     const restBasis = basis(position(right), position(left), up);
     if (!restBasis) throw new Error('캐릭터의 몸통 기준 방향을 계산할 수 없어요.');
@@ -213,6 +231,7 @@ export function makeClip(rig, map, data, method = 'direction') {
   const hips = restTorso(map.hips, map.rightThigh, map.leftThigh, torsoUp);
   const chest = restTorso(map.chest, map.rightUpper, map.leftUpper, torsoUp);
 
+  // 캐릭터 팔다리 하나의 자세를 계산합니다
   function limb(bone, child, from, to) {
     const axis = direction(position(bone), position(child));
     if (!axis.lengthSq()) throw new Error('지정한 뼈 사이의 거리가 너무 짧아요.');
@@ -250,7 +269,9 @@ export function makeClip(rig, map, data, method = 'direction') {
   for (const track of tracks) track.rest = track.bone.quaternion.clone();
   const observations = new Map(tracks.map(track => [track, 0]));
   let heldLegFrames = 0;
+  // 추적 좌표를 사용할 수 있는지 판단합니다
   const usable = (sample, indices) => indices.every(index => sample[index]?.[3] >= 0.5);
+  // 현재 뼈 회전을 키프레임에 추가합니다
   function addFrame(track, time, quaternion, observed = true) {
     if (observed) observations.set(track, observations.get(track) + 1);
     const last = track.frames.at(-1);
@@ -267,11 +288,13 @@ export function makeClip(rig, map, data, method = 'direction') {
     track.bone.updateWorldMatrix(false, true);
     track.frames.push([time, quaternion]);
   }
+  // 원본의 몸통 방향을 캐릭터에 적용합니다
   function poseTorso(track, time, bodyBasis) {
     if (!bodyBasis) return;
     const local = rotation(track.bone.parent).invert().multiply(bodyBasis).multiply(track.offset);
     addFrame(track, time, local);
   }
+  // 관절 정보가 부족할 때 직전 유효 자세를 유지합니다
   function hold(track, time) {
     const last = track.frames.at(-1);
     if (last) addFrame(track, time, last[1].clone(), false);

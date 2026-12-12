@@ -6,6 +6,7 @@ const axes = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.
 const solvedRoles = ['hips', 'chest', 'leftUpper', 'leftLower', 'rightUpper', 'rightLower',
   'leftThigh', 'leftShin', 'rightThigh', 'rightShin', 'leftFoot', 'rightFoot', 'neck'];
 
+// 뼈가 지정한 부모 뼈의 아래에 있는지 확인합니다
 function descendsFrom(bone, ancestor) {
   for (let parent = bone.parent; parent; parent = parent.parent) {
     if (parent === ancestor) return true;
@@ -13,6 +14,7 @@ function descendsFrom(bone, ancestor) {
   return false;
 }
 
+// 원본 영상 위치를 투영 계산에 쓸 좌표로 변환합니다
 function videoPoint(points, indices, aspect) {
   const found = indices.map(index => points[index]);
   if (!found.every(point => point?.[2] >= 0.5 && point.every(Number.isFinite))) return null;
@@ -21,6 +23,7 @@ function videoPoint(points, indices, aspect) {
 }
 
 // Weak-perspective image alignment uses a uniform scale so it cannot stretch the character.
+// 원본 관절과 캐릭터를 대응시키는 카메라를 추정합니다
 function estimateCamera(targets, last) {
   const center = new THREE.Vector2(), goal = new THREE.Vector2();
   let weight = 0;
@@ -48,6 +51,7 @@ function estimateCamera(targets, last) {
   return {scale: stableScale, x: goal.x - center.x * stableScale, y: goal.y - center.y * stableScale};
 }
 
+// 캐릭터의 화면 투영과 원본 관절 사이 오차를 계산합니다
 function imageError(targets, camera) {
   let error = 0;
   const point = new THREE.Vector3();
@@ -59,6 +63,7 @@ function imageError(targets, camera) {
   return error;
 }
 
+// 투영 오차가 줄도록 뼈 회전을 보정합니다
 function refine(active, camera, previous) {
   const center = new THREE.Vector3(), displacement = new THREE.Vector3();
   const derivative = new THREE.Vector3(), parent = new THREE.Quaternion();
@@ -94,6 +99,7 @@ function refine(active, camera, previous) {
   }
 }
 
+// 영상의 화면 좌표에 맞춰 기존 모션 클립을 보정합니다
 export function fitVideoProjection(rig, map, skeleton, data, initialClip, aspect, smooth = false) {
   if (!(aspect > 0) || !data.image_samples?.length) return initialClip;
   const boneById = new Map(skeleton.map(bone => [bone.uuid, bone]));

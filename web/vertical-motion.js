@@ -2,18 +2,22 @@ import * as THREE from 'three';
 
 const torso = [11, 12, 23, 24];
 const gapLimit = 0.25;
+// 뼈의 월드 위치를 구합니다
 const position = bone => bone.getWorldPosition(new THREE.Vector3());
 
+// 유효한 높이 값의 중앙값을 구합니다
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+// 높이 계산에 쓸 관절이 충분히 검출됐는지 확인합니다
 function reliable(points, ids) {
   return ids.every(id => points[id]?.[2] >= 0.5 && points[id].every(Number.isFinite));
 }
 
+// 높이 데이터의 짧은 공백을 보완합니다
 function fillHeights(frames) {
   const valid = frames.flatMap(({height}, index) => height === null ? [] : [index]);
   if (valid.length < 2) return null;
@@ -32,6 +36,7 @@ function fillHeights(frames) {
   });
 }
 
+// 원본의 높이 변화를 캐릭터 루트 이동 트랙에 적용합니다
 export function addVerticalMotion(rig, map, imageSamples, aspect, clip) {
   if (!imageSamples?.length || !(aspect > 0)) return null;
   const torsoMeasurements = [];

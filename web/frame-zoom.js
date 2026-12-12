@@ -1,7 +1,10 @@
+// 값을 지정한 범위로 제한합니다
 const clamp = (value, minimum, maximum) => Math.min(maximum, Math.max(minimum, value));
 
+// 정지 영상의 확대와 이동을 제어합니다
 export function makeFrameZoom(video, canvas, {out, reset, in: zoomIn}, redraw) {
   let scale = 1, x = 0, y = 0, pan = null;
+  // 영상에 현재 확대 배율과 이동값을 적용합니다
   function apply() {
     const width = canvas.clientWidth, height = canvas.clientHeight;
     x = clamp(x, -width * (scale - 1) / 2, width * (scale - 1) / 2);
@@ -11,11 +14,13 @@ export function makeFrameZoom(video, canvas, {out, reset, in: zoomIn}, redraw) {
     sync();
     redraw();
   }
+  // 현재 배율과 재생 상태를 조작 화면에 반영합니다
   function sync() {
     const available = !video.hidden && video.paused && video.readyState >= 1;
     out.disabled = reset.disabled = !available || scale === 1;
     zoomIn.disabled = !available || scale === 4;
   }
+  // 지정한 배율로 화면 확대를 변경합니다
   function change(next, anchorX = canvas.clientWidth / 2, anchorY = canvas.clientHeight / 2) {
     if (!video.paused || video.hidden || video.readyState < 1) return;
     const ratio = next / scale;
@@ -28,6 +33,7 @@ export function makeFrameZoom(video, canvas, {out, reset, in: zoomIn}, redraw) {
   out.addEventListener('click', () => change(Math.max(1, scale - 0.5)));
   zoomIn.addEventListener('click', () => change(Math.min(4, scale + 0.5)));
   reset.addEventListener('click', () => change(1));
+  // 휠 입력 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
   canvas.addEventListener('wheel', event => {
     if (!video.paused || video.hidden || video.readyState < 1 || !(event.ctrlKey || event.altKey)) return;
     event.preventDefault();

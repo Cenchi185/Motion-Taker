@@ -1,4 +1,7 @@
 import math
+import subprocess
+import imageio_ffmpeg
+from fastapi import Response
 from contextlib import ExitStack
 from itertools import product
 from pathlib import Path
@@ -25,11 +28,44 @@ app.mount("/models", StaticFiles(directory=ROOT / "assets/models"))
 app.mount("/samples", StaticFiles(directory=ROOT / "assets/samples"))
 
 
+# 웹 앱의 시작 페이지를 제공합니다
 @app.get("/")
 def index():
     return FileResponse(ROOT / "web/index.html")
 
 
+# 웹캠 녹화본을 탐색 가능한 MP4로 변환합니다
+@app.post("/api/recording")
+def recording(video: UploadFile = File(...)):
+    with TemporaryDirectory() as directory:
+        source = Path(directory) / "capture"
+        target = Path(directory) / "recording.mp4"
+        with source.open("wb") as dest:
+            while chunk := video.file.read(1024 * 1024):
+                if dest.tell() + len(chunk) > MAX_BYTES:
+                    raise HTTPException(413, "녹화 파일이 100MB를 넘었어요.")
+                dest.write(chunk)
+        try:
+            subprocess.run([
+                imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-loglevel", "error",
+                "-protocol_whitelist", "file", "-format_whitelist", "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2",
+                "-i", str(source), "-map", "0:v:0", "-an", "-t", "15",
+                "-vf", "setpts=PTS-STARTPTS,scale=1280:1280:force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30",
+                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart", str(target)
+            ], check=True, timeout=60, stderr=subprocess.PIPE)
+        except (OSError, subprocess.SubprocessError):
+            raise HTTPException(422, "녹화 영상을 변환할 수 없어요. 카메라 영상을 확인한 뒤 다시 녹화해 주세요.") from None
+        capture = cv2.VideoCapture(str(target))
+        try:
+            if capture.get(cv2.CAP_PROP_FRAME_COUNT) < 2 or not capture.read()[0]:
+                raise HTTPException(422, "녹화된 프레임이 부족해요. 조금 더 길게 녹화해 주세요.")
+        finally:
+            capture.release()
+        return Response(target.read_bytes(), media_type="video/mp4")
+
+
+# 업로드 영상의 구간을 검증하고 관절 추출을 실행합니다
 @app.post("/api/extract")
 def extract(
     video: UploadFile = File(...), start: float = Form(0), end: float | None = Form(None),
@@ -54,6 +90,7 @@ def extract(
         return extract_frames(path, start, end, include_hands)
 
 
+# 검출한 손을 사람 포즈의 좌우 손목에 대응시킵니다
 def match_hands(result, pose, aspect):
     candidates = list(zip(result.hand_landmarks, result.hand_world_landmarks, result.handedness))
     if len(pose) != 33 or not candidates:
@@ -88,6 +125,7 @@ def match_hands(result, pose, aspect):
     return output
 
 
+# 선택 구간을 프레임별로 읽어 몸과 손 관절을 추론합니다
 def extract_frames(path, start, end, include_hands=False):
     capture = cv2.VideoCapture(str(path))
     samples = []

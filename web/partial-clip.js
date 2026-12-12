@@ -16,10 +16,14 @@ const definitions = [
 ];
 export const jointLines = [[11,12],[11,23],[12,24],[23,24],
   ...definitions.map(([, , start, end]) => [start,end]), [27,29],[28,30],[29,31],[30,32]];
+// 뼈의 월드 위치를 구합니다
 const position = bone => bone.getWorldPosition(new THREE.Vector3());
+// 뼈의 월드 회전을 구합니다
 const rotation = bone => bone.getWorldQuaternion(new THREE.Quaternion());
+// 두 점 사이의 단위 방향을 계산합니다
 const normalizedDirection = (a, b) => b.clone().sub(a).normalize();
 
+// 몸통 관절에 맞춘 기준 좌표축을 계산합니다
 function bodyBasis(right, left, up) {
   const x = normalizedDirection(right, left);
   const z = x.clone().cross(up).normalize();
@@ -27,8 +31,10 @@ function bodyBasis(right, left, up) {
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, z.clone().cross(x), z));
 }
 
+// 선택한 관절에 대응하는 뼈의 부분 애니메이션 클립을 만듭니다
 export function makePartialClip(rig, map, data, selected) {
   rig.updateMatrixWorld(true);
+  // 필요한 관절이 모두 준비됐는지 확인합니다
   const ready = ids => ids.every(index => selected.has(index));
   const known = ['leftThigh', 'rightThigh', 'leftUpper', 'rightUpper', 'hips', 'chest'].every(role => map[role]);
   const entries = [];

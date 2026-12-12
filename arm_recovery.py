@@ -10,10 +10,12 @@ MAX_BRIDGE_SECONDS = 0.28
 MIN_CONFIDENCE = 0.5
 
 
+# 팔 관절 좌표를 보정에 사용할 수 있는지 확인합니다
 def is_reliable(point):
     return point[-1] >= MIN_CONFIDENCE and np.isfinite(point).all()
 
 
+# 팔이 겹쳐 추적이 불안정한 구간의 좌표를 보정합니다
 def repair_arm_overlaps(world_samples, image_samples, aspect):
     if not aspect or len(image_samples) < 3:
         return 0

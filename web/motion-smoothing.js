@@ -1,5 +1,6 @@
 import { Quaternion } from 'three';
 
+// 회전 키프레임의 급격한 흔들림을 완화합니다
 export function smoothRotationTracks(tracks) {
   for (const track of tracks) {
     if (track.getValueSize() !== 4 || track.times.length < 3) continue;

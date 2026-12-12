@@ -7,10 +7,14 @@ const fingers = [
   [['ring'], [13, 14, 15, 16]],
   [['pinky', 'little'], [17, 18, 19, 20]],
 ];
+// 뼈의 월드 위치를 구합니다
 const position = bone => bone.getWorldPosition(new THREE.Vector3());
+// 뼈의 월드 회전을 구합니다
 const rotation = bone => bone.getWorldQuaternion(new THREE.Quaternion());
+// 두 위치 사이의 변위를 구합니다
 const delta = (from, to) => to.clone().sub(from);
 
+// 첫 번째 자식 뼈를 찾습니다
 function firstChildBone(parent, bones, names, ordinal) {
   const pattern = new RegExp('(?:' + names.join('|') + ')0*' + ordinal + '(?:l|r|left|right)?$');
   return bones.find(bone => {
@@ -22,6 +26,7 @@ function firstChildBone(parent, bones, names, ordinal) {
   });
 }
 
+// 손바닥의 방향을 나타내는 좌표축을 계산합니다
 function palmBasis(across, forward) {
   if (across.lengthSq() < 1e-8 || forward.lengthSq() < 1e-8) return null;
   const y = forward.normalize();
@@ -32,6 +37,7 @@ function palmBasis(across, forward) {
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
 }
 
+// 손 관절을 리그에 적용할 좌표계로 변환합니다
 function mappedHand(hand, forearm, bones) {
   const chains = fingers.map(([aliases, indices]) => {
     const joints = [];
@@ -70,6 +76,7 @@ function mappedHand(hand, forearm, bones) {
   return {palm, digits};
 }
 
+// 현재 손 뼈 회전을 애니메이션 샘플에 기록합니다
 function record(entry, observed) {
   if (observed) entry.frames++;
   const {bone, values} = entry;
@@ -81,6 +88,7 @@ function record(entry, observed) {
   values.push(next.x * sign, next.y * sign, next.z * sign, next.w * sign);
 }
 
+// 계산한 손 뼈 회전을 부모 기준 좌표계에 적용합니다
 function applyLocal(entry, quaternion, time) {
   if (entry.last) {
     const elapsed = Math.min(0.12, time - entry.lastTime);
@@ -95,6 +103,7 @@ function applyLocal(entry, quaternion, time) {
   record(entry, true);
 }
 
+// 유효한 직전 손 회전을 유지합니다
 function holdLocal(entry) {
   if (entry.last) {
     entry.bone.quaternion.copy(entry.last);
@@ -103,6 +112,7 @@ function holdLocal(entry) {
   record(entry, false);
 }
 
+// 손 관절 데이터를 손가락 회전 트랙으로 변환합니다
 export function addHandMotion(rig, map, bones, samples, clip) {
   if (!samples?.length) return {palmTracks: 0, fingerTracks: 0};
   rig.updateMatrixWorld(true);

@@ -50,4 +50,5 @@ const catalog = {
   ]
 };
 
+// 대상 종류에 해당하는 샘플을 반환합니다
 export const samplesFor = kind => catalog[kind] ?? [];

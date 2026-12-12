@@ -1,3 +1,4 @@
+import {createRecorder, finalizeRecording} from './recording.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -20,9 +21,10 @@ import { addHandMotion } from './hand-retarget.js';
 
 import { addVerticalMotion } from './vertical-motion.js';
 
-import { mountCustomWorkspace } from './custom-workspace.js';
+import { mountCustomWorkspace } from './custom-workspace.js?v=compare';
 import { makePartialClip } from './partial-clip.js';
 
+// ID로 화면 요소를 찾습니다
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const viewport = $('viewport');
@@ -68,15 +70,18 @@ const testVideos = {
 };
 let aligned = null;
 
+// 전신 모션의 안내나 오류를 표시합니다
 function status(message, error = false) {
   $('status').textContent = message;
   $('status').classList.toggle('error', error);
 }
 
+// 폼에서 선택한 역할별 뼈 매핑을 읽습니다
 function mapping() {
   return {...assignedBones};
 }
 
+// 선택한 뼈가 현재 리그에 유효한지 검사합니다
 function validMapping() {
   return isValidMapping(mapping());
 }
@@ -99,10 +104,12 @@ const outputFilm = createFilmstrip('output', position => {
   updateOutputRange();
 });
 
+// 영상의 현재 추출 구간을 반환합니다
 function getRange() {
   return inputRange;
 }
 
+// 추출 구간 변경을 반영하고 결과 유효성을 갱신합니다
 function rangeChanged() {
   rangeVersion++;
   if (busy) status('추출 구간이 바뀌었어요. 현재 분석이 끝나면 다시 추출할 수 있어요.');
@@ -111,14 +118,17 @@ function rangeChanged() {
   updateButtons();
 }
 
+// 선택 구간을 표시 문자열로 바꿉니다
 function rangeLabel({start, end}) {
   return start.toFixed(2) + '–' + end.toFixed(2) + '초';
 }
 
+// 출력 클립의 선택 구간을 갱신합니다
 function updateOutputRange() {
   $('clip-range').textContent = outputRange ? '저장 구간 ' + rangeLabel(outputRange) : '';
 }
 
+// 영상 정보 로드 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 video.addEventListener('loadedmetadata', () => {
   if (!source || video.src !== sourceUrl) return;
   const duration = Number.isFinite(video.duration) ? video.duration : recordedSeconds;
@@ -133,10 +143,12 @@ video.addEventListener('loadedmetadata', () => {
 });
 video.addEventListener('timeupdate', () => inputFilm.setCursor(video.currentTime));
 video.addEventListener('seeking', () => inputFilm.setCursor(video.currentTime));
+// 오류 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 video.addEventListener('error', () => {
   if (source) status('이 브라우저에서 영상을 읽을 수 없어요. MP4 또는 WebM으로 다시 저장해 주세요.', true);
 });
 
+// 입력과 분석 상태에 맞춰 조작 버튼을 갱신합니다
 function updateButtons() {
   $('extract').disabled = !source || !getRange() || !validMapping() || busy || loadingModel;
   $('extract').firstChild.textContent = busy ? '추출 중 ' : '모션 추출 ';
@@ -146,15 +158,18 @@ function updateButtons() {
   $('overlay-toggle').disabled = !detectionForSource();
 }
 
+// 재생 시간을 화면에 표시할 형태로 바꿉니다
 function formatTime() {
   outputFilm.setCursor(time);
   $('time').value = time.toFixed(2) + ' / ' + (clip?.duration ?? 0).toFixed(2) + '초';
 }
 
+// 재생 상태에 따라 함께 재생 버튼을 갱신합니다
 function updatePlayLabel() {
   $('play').textContent = video.paused ? '함께 재생' : '일시정지';
 }
 
+// 원본 영상과 모션을 함께 일시정지합니다
 function pauseTogether() {
   pairedPlayback = false;
   clearTimeout(boundaryTimer);
@@ -162,12 +177,14 @@ function pauseTogether() {
   updatePlayLabel();
 }
 
+// 영상과 모션을 같은 시간 위치로 이동합니다
 function seekTogether(position) {
   if (!aligned) return;
   setTime(position);
   video.currentTime = aligned.start + time;
 }
 
+// 선택 구간 안에서 영상과 캐릭터를 함께 재생합니다
 async function playTogether() {
   if (!clip || !aligned) return;
   const sourceTime = video.currentTime - aligned.start;
@@ -189,6 +206,7 @@ async function playTogether() {
   }
 }
 
+// 재생 중 선택 구간의 끝을 처리합니다
 function enforceBoundary() {
   if (!pairedPlayback || !aligned || !outputRange || video.paused || video.seeking) return false;
   const end = aligned.start + outputRange.end;
@@ -198,6 +216,7 @@ function enforceBoundary() {
   return true;
 }
 
+// 선택 구간 끝에서 재생을 제어할 확인 작업을 예약합니다
 function scheduleBoundary() {
   clearTimeout(boundaryTimer);
   if (!pairedPlayback || !aligned || !outputRange || video.paused || video.seeking) return;
@@ -206,6 +225,7 @@ function scheduleBoundary() {
   boundaryTimer = setTimeout(scheduleBoundary, Math.max(12, seconds * 1000));
 }
 
+// 재생 시작 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 video.addEventListener('play', () => {
   if (aligned && outputRange) {
     const position = video.currentTime - aligned.start;
@@ -213,6 +233,7 @@ video.addEventListener('play', () => {
   }
   updatePlayLabel();
 });
+// 일시정지 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 video.addEventListener('pause', () => {
   if (video.paused) {
     pairedPlayback = false;
@@ -224,10 +245,12 @@ video.addEventListener('ended', pauseTogether);
 for (const event of ['playing', 'seeked', 'ratechange']) video.addEventListener(event, scheduleBoundary);
 video.addEventListener('timeupdate', enforceBoundary);
 
+// 현재 영상에 해당하는 관절 추출 결과를 찾습니다
 function detectionForSource() {
   return analysis?.input === source && analysis?.data.image_samples?.length ? analysis : null;
 }
 
+// 원본 영상 재생 시간에 맞춰 캐릭터와 관절 표시를 동기화합니다
 function followVideo() {
   const detection = detectionForSource();
   const detectionTime = detection ? video.currentTime - detection.range.start : -1;
@@ -243,6 +266,7 @@ function followVideo() {
   updateFittedOverlay(aligned.projection?.samples, overlayTime, null, aligned.projection?.edges);
 }
 
+// 현재 캐릭터 애니메이션을 초기화합니다
 function clearClip() {
   if (aligned) pauseTogether();
   aligned = null;
@@ -261,6 +285,7 @@ function clearClip() {
   updateButtons();
 }
 
+// 캐릭터 애니메이션 재생 위치를 적용합니다
 function setTime(value) {
   time = THREE.MathUtils.clamp(value, 0, clip.duration);
   action.enabled = true;
@@ -300,6 +325,7 @@ const roleGroups = [
 const requiredRoles = Object.keys(roles).filter(role => !['neck', 'head', 'leftToe', 'rightToe'].includes(role));
 const roleButtons = new Map();
 
+// 뼈 역할 선택 버튼을 구성합니다
 function mountRoleButtons() {
   for (const [label, group] of roleGroups) {
     const row = document.createElement('div');
@@ -314,6 +340,7 @@ function mountRoleButtons() {
       button.className = 'mapping-role';
       button.textContent = shortLabel;
       button.setAttribute('aria-label', roles[role][0]);
+      // 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
       button.addEventListener('click', () => {
         activeRole = role;
         $('rig-toggle').checked = true;
@@ -327,6 +354,7 @@ function mountRoleButtons() {
   }
 }
 
+// 뼈 길이 표시를 갱신합니다
 function updateBoneLength() {
   const childRole = sourceJoints[activeRole].child;
   const from = assignedBones[activeRole], to = assignedBones[childRole];
@@ -343,6 +371,7 @@ function updateBoneLength() {
   if (el.textContent !== description) el.textContent = description;
 }
 
+// 현재 뼈 매핑 상태를 화면에 표시합니다
 function renderMapping() {
   mappedBones = new Set(Object.values(assignedBones).filter(Boolean));
   const count = requiredRoles.filter(role => assignedBones[role]).length;
@@ -368,6 +397,7 @@ function renderMapping() {
   feedback.classList.toggle('error', !incomplete && !validMapping());
 }
 
+// 리그의 뼈 목록과 자동 매핑 후보를 채웁니다
 function fillMapping() {
   rigPreview.setBones(bones);
   restBonePositions = new Map(bones.map(bone => [bone, bone.getWorldPosition(new THREE.Vector3())]));
@@ -380,6 +410,7 @@ function fillMapping() {
   renderMapping();
 }
 
+// 선택한 캐릭터 뼈를 현재 역할에 지정합니다
 function assignBone(bone) {
   const collision = bone && Object.keys(roles).find(role => role !== activeRole && assignedBones[role] === bone);
   if (collision) {
@@ -398,21 +429,26 @@ function assignBone(bone) {
 
 mountRoleButtons();
 renderMapping();
+// toggle 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('mapping').addEventListener('toggle', () => {
   if ($('mapping').open) {
     $('rig-toggle').checked = true;
     if (aligned) $('overlay-toggle').checked = true;
   }
 });
+// 선택 변경 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('mapping-bone').addEventListener('change', event => {
   assignBone(event.target.value === '' ? undefined : bones[Number(event.target.value)]);
 });
 
 let pointerOrigin = null;
+// 포인터 누르기 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 renderer.domElement.addEventListener('pointerdown', event => {
   if (event.button === 0) pointerOrigin = {id: event.pointerId, x: event.clientX, y: event.clientY};
 });
+// 포인터 조작 취소 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 renderer.domElement.addEventListener('pointercancel', () => { pointerOrigin = null; });
+// 포인터 놓기 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 renderer.domElement.addEventListener('pointerup', event => {
   const origin = pointerOrigin;
   pointerOrigin = null;
@@ -422,6 +458,7 @@ renderer.domElement.addEventListener('pointerup', event => {
   if (hit) assignBone(hit);
 });
 
+// 이전 3D 모델과 사용 자원을 정리합니다
 function disposeModel(model) {
   model.traverse(node => {
     if (!node.isMesh) return;
@@ -434,6 +471,7 @@ function disposeModel(model) {
   });
 }
 
+// GLB 캐릭터를 로드하고 미리보기를 맞춥니다
 async function loadModel(url, name, sample = '') {
   const request = ++modelRequest;
   loadingModel = true;
@@ -505,14 +543,17 @@ async function loadModel(url, name, sample = '') {
   }
 }
 
+// 선택한 테스트 영상을 열고 출처를 반영합니다
 function openSample(file = defaultModel) {
   return loadModel('/models/' + file, file, file);
 }
 
+// 선택 변경 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('model-sample').addEventListener('change', event => {
   const file = event.target.value;
   if (file) void openSample(file);
 });
+// 선택 변경 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('model-file').addEventListener('change', async event => {
   const file = event.target.files[0];
   event.target.value = '';
@@ -522,6 +563,7 @@ $('model-file').addEventListener('change', async event => {
   finally { URL.revokeObjectURL(url); }
 });
 
+// 카메라 스트림과 녹화를 정리합니다
 function stopCamera() {
   stream?.getTracks().forEach(track => track.stop());
   stream = null;
@@ -530,6 +572,7 @@ function stopCamera() {
   $('record').hidden = true;
 }
 
+// 입력 영상을 바꾸고 추출 및 미리보기 상태를 초기화합니다
 function showSource(file, recordingDuration = null, sample = '') {
   stopCamera();
   if (sourceUrl) URL.revokeObjectURL(sourceUrl);
@@ -556,6 +599,7 @@ function showSource(file, recordingDuration = null, sample = '') {
   status('영상이 준비됐어요.');
 }
 
+// 선택 변경 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('video-sample').addEventListener('change', async event => {
   const name = event.target.value;
   sampleRequest?.abort();
@@ -584,6 +628,7 @@ $('video-sample').addEventListener('change', async event => {
   }
 });
 
+// 선택 변경 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('video-file').addEventListener('change', event => {
   const file = event.target.files[0];
   event.target.value = '';
@@ -596,6 +641,7 @@ $('video-file').addEventListener('change', event => {
   showSource(file);
 });
 
+// 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('camera').addEventListener('click', async () => {
   if (recorder?.state === 'recording') {
     status('웹캠 녹화를 먼저 끝내 주세요.', true);
@@ -642,26 +688,37 @@ $('camera').addEventListener('click', async () => {
   }
 });
 
+// 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('record').addEventListener('click', () => {
   if (recorder?.state === 'recording') {
     recorder.stop();
     return;
   }
   try {
-    const mimeType = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find(type => MediaRecorder.isTypeSupported(type));
-    if (!mimeType) throw new Error('녹화 형식 미지원');
-    recorder = new MediaRecorder(stream, {mimeType});
+    recorder = createRecorder(stream);
+    const activeStream = stream;
     const chunks = [];
+    // 브라우저가 전달한 녹화 조각을 모읍니다
     recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
-    const started = performance.now();
-    recorder.onstop = () => {
+    // 녹화가 끝나면 재생 가능한 영상 파일을 준비합니다
+    recorder.onstop = async () => {
       clearTimeout(recordTimer);
       $('record').textContent = '녹화 시작';
       if (!chunks.length) {
         status('녹화가 비어 있어요. 다시 시도해 주세요.', true);
         return;
       }
-      showSource(new File(chunks, mimeType.includes('mp4') ? '웹캠 녹화.mp4' : '웹캠 녹화.webm', {type: mimeType}), (performance.now() - started) / 1000);
+      if (stream !== activeStream) return;
+      $('record').disabled = true;
+      status('녹화 영상을 준비하고 있어요…');
+      try {
+        const file = await finalizeRecording(chunks);
+        if (stream === activeStream) showSource(file);
+      } catch (error) {
+        if (stream === activeStream) status(error.message, true);
+      } finally {
+        $('record').disabled = false;
+      }
     };
     recorder.start();
     $('record').textContent = '녹화 종료';
@@ -672,11 +729,13 @@ $('record').addEventListener('click', () => {
   }
 });
 
+// 현재 입력과 구간에 쓸 수 있는 분석 결과인지 확인합니다
 function analysisAvailable() {
   return !analysis?.partial && analysis?.input === source && analysis?.interval === rangeVersion &&
     (!$('hand-toggle').checked || Array.isArray(analysis?.data.hand_samples));
 }
 
+// 분석 결과를 선택한 방식의 캐릭터 애니메이션으로 변환합니다
 function applyAnalysis(result, {autoplay = false, position = 0, selection = null} = {}) {
   const {data, range} = result;
   clearClip();
@@ -730,6 +789,7 @@ function applyAnalysis(result, {autoplay = false, position = 0, selection = null
   if (autoplay) void playTogether();
 }
 
+// 선택 변경 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('hand-toggle').addEventListener('change', () => {
   if (!source) {
     status($('hand-toggle').checked ? '영상을 선택하고 모션을 추출하면 손도 분석해요.' : '전신 관절만 분석해요.');
@@ -744,6 +804,7 @@ $('hand-toggle').addEventListener('change', () => {
   catch (error) { status(error.message, true); }
 });
 
+// 선택 변경 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 for (const option of ['smooth-toggle', 'vertical-toggle']) $(option).addEventListener('change', () => {
   if (busy || loadingModel || !validMapping() || !clip ||
       (!analysisAvailable() && !(option === 'smooth-toggle' && analysis?.partial && analysis.input === source))) return;
@@ -753,6 +814,7 @@ for (const option of ['smooth-toggle', 'vertical-toggle']) $(option).addEventLis
 });
 
 for (const mode of motionMethods) {
+  // 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
   $('mode-' + mode).addEventListener('click', () => {
     if (motionMethod === mode) return;
     motionMethod = mode;
@@ -766,6 +828,7 @@ for (const mode of motionMethods) {
   });
 }
 
+// 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('extract').addEventListener('click', async () => {
   if (!source || busy || loadingModel || !validMapping()) return;
   const range = getRange();
@@ -801,11 +864,13 @@ $('extract').addEventListener('click', async () => {
   }
 });
 
+// 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('play').addEventListener('click', () => {
   if (!clip) return;
   if (!video.paused) pauseTogether();
   else void playTogether();
 });
+// 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('save').addEventListener('click', () => {
   if (!clip) return;
   const {start, end} = outputRange;
@@ -840,12 +905,15 @@ mountCustomWorkspace(async ({input, range: selectedRange, data, selected}, revea
   await new Promise(requestAnimationFrame);
   const loaded = new Promise((resolve, reject) => {
     const timeout = setTimeout(failed, 5000);
+    // 영상 준비를 기다리는 이벤트와 타이머를 정리합니다
     function cleanup() {
       clearTimeout(timeout);
       video.removeEventListener('loadedmetadata', ready);
       video.removeEventListener('error', failed);
     }
+    // 영상 메타데이터 로드 성공을 알립니다
     function ready() { cleanup(); resolve(); }
+    // 영상 로드 또는 준비 시간 초과를 처리합니다
     function failed() { cleanup(); reject(new Error('캐릭터 작업 화면에서 영상을 읽지 못했어요.')); }
     video.addEventListener('loadedmetadata', ready);
     video.addEventListener('error', failed);

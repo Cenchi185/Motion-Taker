@@ -3,6 +3,7 @@ import { jointLines, jointNames } from './partial-clip.js';
 import { makeFrameZoom } from './frame-zoom.js';
 import { samplesFor } from './sample-catalog.js';
 
+// ID로 화면 요소를 찾습니다
 const $ = id => document.getElementById(id);
 const main = $('main-workspace');
 const workspace = $('custom-workspace');
@@ -10,7 +11,7 @@ const video = $('custom-video');
 const canvas = $('custom-canvas');
 const context = canvas.getContext('2d');
 const zoom = makeFrameZoom(video, canvas, {out: $('custom-zoom-out'), reset: $('custom-zoom-reset'), in: $('custom-zoom-in')}, draw);
-const buttons = [$('tab-main'), $('tab-custom')];
+const buttons = [$('tab-main'), $('tab-custom'), $('tab-compare')];
 const modes = {pick: $('custom-pick'), correct: $('custom-correct'), feature: $('custom-feature'), joints: $('custom-toggle-joint')};
 const instructions = {
   pick: '영상을 멈추고 추적할 사람의 몸을 클릭하세요.',
@@ -20,6 +21,7 @@ const instructions = {
 };
 
 let file, url, range, anchor, result, request, loadingSample;
+let extraction = null, animalSearch = null;
 let mode = 'pick', drag = null, focusedJoint = null, busy = false;
 const selected = new Set(), checkboxes = new Map();
 let kind = 'human', regionDrag = null, pointGesture = null;
@@ -41,13 +43,15 @@ const animalGroups = [
   ['오른쪽 뒷다리',[14,15,16]], ['왼쪽 뒷다리',[11,12,13]], ['머리·몸통',[0,1,2,3,4]],
 ];
 
+// 선택한 대상 종류의 표시 이름을 반환합니다
 function kindLabel() {
   return {human:'사람', animal:'동물', object:'물체'}[kind];
 }
 
+// 편집 모드와 대상 종류에 맞는 안내를 고릅니다
 function guide() {
   if (mode === 'pick' && kind !== 'human') {
-    return kind === 'animal' ? '영상의 동물 전체를 둘러싸도록 드래그하세요. 네발동물의 관절을 추정해요.' :
+    return kind === 'animal' ? '동물 몸통을 클릭하거나 전체를 둘러싸도록 드래그하세요.' :
       '물체 안쪽을 클릭하면 윤곽과 특징점을 찾아요. 영역을 직접 드래그해서 고를 수도 있어요.';
   }
   if (kind === 'object' && mode === 'correct') return '기준 프레임에서 특징점을 끌어 옮기세요.';
@@ -55,9 +59,12 @@ function guide() {
   return instructions[mode];
 }
 
+// 작업 탭을 전환하고 선택 상태를 갱신합니다
 function switchTab(index) {
-  const oldVideo = index === 0 ? video : $('video');
-  oldVideo.pause();
+  if (index !== 1) video.pause();
+  if (index !== 0) $('video').pause();
+  $('compare-workspace').hidden = index !== 2;
+  document.dispatchEvent(new CustomEvent('workspace-change', {detail: index}));
   main.hidden = index !== 0;
   workspace.hidden = index !== 1;
   buttons.forEach((button, position) => {
@@ -71,26 +78,47 @@ function switchTab(index) {
 }
 buttons.forEach((button, index) => {
   button.addEventListener('click', () => switchTab(index));
+  // 키 입력 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
   button.addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : 1 - index;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? 2 : (index + (event.key === 'ArrowRight' ? 1 : 2)) % 3;
     switchTab(next);
     buttons[next].focus();
   });
 });
 
+// 사용자 지정 관절 작업의 안내나 오류를 표시합니다
 function status(message, error = false) {
   $('custom-status').textContent = message;
   $('custom-status').classList.toggle('error', error);
 }
 
+// 기존 추출 결과를 지웁니다
 function resetResult() {
   result = null;
   $('custom-result').hidden = true;
 }
 
+const animalStates = {
+  observed: ['#68ed94', '검출·추적'], predicted: ['#ffd34f', '움직임 예측'],
+  restored: ['#5da9ff', '골격·보간 복원'], review: ['#ff6363', '수정 필요'],
+  manual: ['#edb7ff', '직접 수정'],
+};
+const legend = $('animal-key');
+for (const [color, label] of Object.values(animalStates)) {
+  const item = document.createElement('span');
+  item.style.setProperty('--joint-color', color);
+  item.textContent = label;
+  legend.append(item);
+}
+
+// 선택과 작업 상태에 맞춰 편집 화면을 갱신합니다
 function update() {
+  legend.hidden = kind !== 'animal' || !anchor;
+  const extracting = busy && extraction !== null && request === extraction && !extraction.signal.aborted;
+  const findingAnimal = busy && animalSearch !== null && request === animalSearch && !animalSearch.signal.aborted;
+  $('custom-input-panel').classList.toggle('is-extracting', extracting || findingAnimal);
   const loaded = Boolean(file && range);
   const validAnchor = Boolean(anchor && range &&
     anchor.time >= range.start - 0.00001 && anchor.time <= range.end + 0.00001);
@@ -105,7 +133,7 @@ function update() {
   $('custom-anchor').textContent = anchor ? '기준 프레임 · ' + anchor.time.toFixed(2) + '초' : '기준 프레임 미선택';
   $('custom-instruction').textContent = anchor && !validAnchor
     ? '타임라인의 구간에 기준 프레임을 포함해 주세요.' : guide();
-  modes.pick.textContent = kindLabel() + ' 선택';
+  modes.pick.textContent = findingAnimal ? '동물 추적점 찾는 중…' : kindLabel() + ' 선택';
   $('custom-range').textContent = range ? range.start.toFixed(2) + '–' + range.end.toFixed(2) + '초' : '';
   $('custom-result').hidden = !result;
   $('custom-save').disabled = !selected.size;
@@ -115,7 +143,7 @@ function update() {
   zoom.sync();
   $('custom-toggle-joint').textContent = kind === 'object' ? '영상에서 특징점 고르기' : '영상에서 관절 고르기';
   $('custom-correct').textContent = kind === 'object' ? '특징점 이동' : '관절점 이동';
-  $('custom-extract').textContent = kind === 'object' ? '선택 특징점 추출' : '선택 관절 추출';
+  $('custom-extract').textContent = extracting ? '추출 중…' : kind === 'object' ? '선택 특징점 추출' : '선택 관절 추출';
   if (result) $('custom-result-info').textContent = selected.size + (kind === 'object' ? '개 특징점 · ' : '개 관절 · ') + result.data.tracked + '/' +
     result.data.samples.length + '프레임 추적';
   for (const [joint, input] of checkboxes) {
@@ -123,8 +151,11 @@ function update() {
     input.checked = selected.has(joint);
   }
   workspace.querySelectorAll('.joint-region button, .custom-groups button').forEach(button => { button.disabled = !anchor || busy; });
+  $('custom-select-all').disabled = !anchor || busy || !checkboxes.size || selected.size === checkboxes.size;
+  $('custom-clear-all').disabled = !anchor || busy || !selected.size;
 }
 
+// 편집 모드를 바꾸고 필요한 경우 기준 프레임으로 이동합니다
 function setMode(next) {
   mode = next;
   if (next === 'correct' || next === 'feature') {
@@ -135,6 +166,7 @@ function setMode(next) {
   draw();
 }
 
+// 사용자 지정 작업에 영상 파일을 엽니다
 function showFile(selectedFile) {
   request?.abort();
   busy = false;
@@ -168,12 +200,14 @@ const strip = createFilmstrip('custom', time => {
   update();
 }, 15);
 let builtUrl = null;
+// 선택 영상의 필름스트립을 구성합니다
 function buildFilm() {
   if (!range || workspace.hidden || builtUrl === url) return;
   builtUrl = url;
   const frames = strip.setup(video.duration, range);
   void videoThumbnails(strip, frames, url);
 }
+// 영상 정보 로드 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 video.addEventListener('loadedmetadata', () => {
   if (!file || video.src !== url || !Number.isFinite(video.duration)) return;
   range = {start: 0, end: Math.min(15, video.duration)};
@@ -182,11 +216,15 @@ video.addEventListener('loadedmetadata', () => {
   update();
   draw();
 });
+// 오류 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 video.addEventListener('error', () => {
   if (file) status('브라우저가 영상을 읽지 못했어요. MP4 또는 WebM으로 다시 시도해 주세요.', true);
 });
+// 재생 시작 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 video.addEventListener('play', () => { $('custom-play').textContent = '일시정지'; zoom.sync(); });
+// 일시정지 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 video.addEventListener('pause', () => { $('custom-play').textContent = '재생'; zoom.sync(); });
+// 영상 위치에 맞춰 재생 위치와 관절 표시를 새로 그립니다
 function videoPositionChanged() {
   $('custom-time').value = video.currentTime.toFixed(2) + '초';
   strip.setCursor(video.currentTime);
@@ -194,6 +232,7 @@ function videoPositionChanged() {
 }
 for (const name of ['timeupdate', 'seeked', 'loadeddata']) video.addEventListener(name, videoPositionChanged);
 if (video.requestVideoFrameCallback) {
+  // 현재 영상 프레임에 관절을 다시 그립니다
   const redraw = () => {
     videoPositionChanged();
     video.requestVideoFrameCallback(redraw);
@@ -201,6 +240,7 @@ if (video.requestVideoFrameCallback) {
   video.requestVideoFrameCallback(redraw);
 }
 
+// 선택 변경 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('custom-file').addEventListener('change', event => {
   const next = event.target.files[0];
   event.target.value = '';
@@ -210,6 +250,7 @@ $('custom-file').addEventListener('change', event => {
   $('custom-sample-source').hidden = true;
   showFile(next);
 });
+// 선택 변경 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('custom-sample').addEventListener('change', async event => {
   loadingSample?.abort();
   const sample = event.target.value;
@@ -232,11 +273,13 @@ $('custom-sample').addEventListener('change', async event => {
     if (!controller.signal.aborted) status(error.message, true);
   }
 });
+// 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('custom-play').addEventListener('click', () => {
   if (video.paused) void video.play().catch(error => status(error.message, true));
   else video.pause();
 });
 for (const [id, direction] of [['custom-back', -1], ['custom-forward', 1]]) {
+  // 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
   $(id).addEventListener('click', () => {
     video.pause();
     video.currentTime = Math.min(video.duration, Math.max(0, video.currentTime + direction / 30));
@@ -244,11 +287,13 @@ for (const [id, direction] of [['custom-back', -1], ['custom-forward', 1]]) {
 }
 for (const [key, button] of Object.entries(modes)) button.addEventListener('click', () => setMode(key));
 
+// 지정한 관절들을 한 번에 선택하는 버튼을 만듭니다
 function selectionButton(label, joints, group = null) {
   const button = document.createElement('button');
   button.type = 'button';
   button.textContent = label;
   if (group) button.setAttribute('aria-label', group + ' 선택');
+  // 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
   button.addEventListener('click', () => {
     joints.forEach(joint => selected.add(joint));
     update();
@@ -257,6 +302,7 @@ function selectionButton(label, joints, group = null) {
   return button;
 }
 
+// 대상에 맞는 관절 목록과 선택 단축 버튼을 구성합니다
 function renderGroups() {
   checkboxes.clear();
   names = kind === 'human' ? jointNames : kind === 'animal' ? animalNames :
@@ -293,6 +339,7 @@ function renderGroups() {
       field.maxLength = 48;
       field.value = names.get(joint);
       field.setAttribute('aria-label', '특징점 ' + (joint + 1) + ' 이름');
+      // 입력 변경 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
       field.addEventListener('input', () => {
         const value = field.value.trim() || '특징점 ' + (joint + 1);
         anchor.names[joint] = value;
@@ -300,6 +347,7 @@ function renderGroups() {
         input.setAttribute('aria-label', value + ' 선택');
         draw();
       });
+      // focus 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
       field.addEventListener('focus', () => { focusedJoint = joint; draw(); });
       const remove = document.createElement('button');
       remove.textContent = '×';
@@ -311,20 +359,26 @@ function renderGroups() {
     if (joints.length > 1) fieldset.append(selectionButton('모두 선택', joints, name));
     jointsGrid.append(fieldset);
   }
-  const tools = $('custom-groups');
-  tools.replaceChildren();
-  if (kind === 'human') tools.append(selectionButton('몸통 선택', [11,12,23,24]));
-  if (!groups.length) return;
-  const clearSelection = document.createElement('button');
-  clearSelection.textContent = '선택 해제';
-  clearSelection.addEventListener('click', () => {
-    selected.clear();
-    update();
-    draw();
-  });
-  tools.append(clearSelection);
+  const presets = $('custom-group-presets');
+  presets.replaceChildren();
+  if (kind === 'human') presets.append(selectionButton('몸통 선택', [11,12,23,24]));
 }
 
+// 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
+$('custom-select-all').addEventListener('click', () => {
+  for (const joint of checkboxes.keys()) selected.add(joint);
+  update();
+  draw();
+});
+
+// 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
+$('custom-clear-all').addEventListener('click', () => {
+  selected.clear();
+  update();
+  draw();
+});
+
+// 대상 종류에 맞는 테스트 영상 선택지를 갱신합니다
 function refreshSampleOptions() {
   loadingSample?.abort();
   $('custom-sample').replaceChildren(new Option('테스트 영상 선택', ''), ...samplesFor(kind).map(sample =>
@@ -332,6 +386,7 @@ function refreshSampleOptions() {
   $('custom-sample-source').hidden = true;
 }
 
+// 선택 변경 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('custom-kind').addEventListener('change', event => {
   kind = event.target.value;
   refreshSampleOptions();
@@ -346,6 +401,7 @@ $('custom-kind').addEventListener('change', event => {
 renderGroups();
 refreshSampleOptions();
 
+// 관절 하나의 선택 상태를 전환합니다
 function toggleJoint(joint) {
   if (selected.has(joint)) selected.delete(joint);
   else selected.add(joint);
@@ -353,6 +409,7 @@ function toggleJoint(joint) {
   draw();
 }
 
+// 캔버스에서 영상이 표시되는 영역을 계산합니다
 function dimensions() {
   const width = canvas.clientWidth, height = canvas.clientHeight;
   if (!width || !height || !video.videoWidth || !video.videoHeight) return null;
@@ -361,9 +418,14 @@ function dimensions() {
   return zoom.project({width, height, w, h, x: (width - w) / 2, y: (height - h) / 2});
 }
 
+let visibleStates = [];
+// 현재 프레임에서 표시할 관절 또는 특징점을 찾습니다
 function activePoints() {
+  visibleStates = [];
   if (!anchor) return [];
   if (Math.abs(video.currentTime - anchor.time) < 0.035) {
+    if (kind === 'animal') visibleStates = anchor.points.map((point, i) =>
+      anchor.edits[i] ? 'manual' : point[2] >= 0.2 ? 'observed' : 'review');
     return anchor.points.map((point, index) => anchor.edits[index] ? [...anchor.edits[index], 1] : point);
   }
   if (!result) return [];
@@ -378,9 +440,12 @@ function activePoints() {
   }
   const best = [list[low - 1], list[low]].filter(Boolean)
     .sort((a, b) => Math.abs(time - a[0]) - Math.abs(time - b[0]))[0];
-  return best && Math.abs(time - best[0]) < 0.10 ? best[1] : [];
+  if (!best || Math.abs(time - best[0]) >= 0.10) return [];
+  if (kind === 'animal') visibleStates = result.data.joint_states?.[best === list[low] ? low : low - 1] ?? [];
+  return best[1];
 }
 
+// 영상 위에 관절과 연결선 및 선택 상태를 그립니다
 function draw() {
   const box = dimensions();
   if (!box) return;
@@ -415,10 +480,10 @@ function draw() {
     context.fill();
     context.stroke();
   }
-  const points = activePoints().map(([x, y, confidence]) =>
-    confidence >= 0.2 ? [box.x + x * box.w, box.y + y * box.h] : null);
+  const points = activePoints().map(([x, y, confidence], i) =>
+    confidence >= 0.2 || (visibleStates[i] === 'review' && x >= 0 && x <= 1 && y >= 0 && y <= 1) ? [box.x + x * box.w, box.y + y * box.h] : null);
   for (const [a, b] of (kind === 'human' ? jointLines : anchor?.edges ?? [])) {
-    if (!points[a] || !points[b]) continue;
+    if (!points[a] || !points[b] || visibleStates[a] === 'review' || visibleStates[b] === 'review') continue;
     const active = selected.has(a) && selected.has(b);
     context.beginPath();
     context.moveTo(...points[a]);
@@ -446,7 +511,7 @@ function draw() {
     const corrected = Boolean(anchor?.edits[joint]);
     context.beginPath();
     context.arc(...point, focusedJoint === joint ? 6 : active ? 4.5 : 3.5, 0, Math.PI * 2);
-    context.fillStyle = corrected ? '#edb7ff' : active ? '#fff19d' : '#b9efff';
+    context.fillStyle = animalStates[visibleStates[joint]]?.[0] ?? (corrected ? '#edb7ff' : active ? '#fff19d' : '#b9efff');
     context.fill();
     context.strokeStyle = '#131924';
     context.lineWidth = 1.3;
@@ -461,6 +526,7 @@ function draw() {
   }
 }
 
+// 포인터 좌표를 영상 내부 좌표로 변환합니다
 function eventPoint(event) {
   const bounds = canvas.getBoundingClientRect(), box = dimensions();
   if (!box) return null;
@@ -468,6 +534,7 @@ function eventPoint(event) {
   const y = (event.clientY - bounds.top - box.y) / box.h;
   return {x, y, box};
 }
+// 포인터에 가장 가까운 관절을 찾습니다
 function closestJoint(point) {
   const points = activePoints();
   let nearest = null, distance = 15;
@@ -482,8 +549,10 @@ function closestJoint(point) {
   }
   return nearest;
 }
+// 값을 지정한 범위로 제한합니다
 const clamp = value => Math.min(1, Math.max(0, value));
 
+// 선택한 대상의 기준 관절 또는 특징점을 서버에서 가져옵니다
 async function selectTarget(point, region = null) {
   video.pause();
   const time = video.currentTime;
@@ -495,6 +564,7 @@ async function selectTarget(point, region = null) {
   frame.getContext('2d').drawImage(video, 0, 0, frame.width, frame.height);
   const controller = new AbortController();
   request = controller;
+  if (kind === 'animal') animalSearch = controller;
   busy = true;
   status(kindLabel() + '의 추적점을 찾는 중이에요.');
   update();
@@ -511,7 +581,7 @@ async function selectTarget(point, region = null) {
     const body = await response.json();
     if (!response.ok) throw new Error(body.detail);
     if (input !== file) return;
-    anchor = {time, points: body.points, edges: body.edges ?? [], outline: body.outline, edits: {},
+    anchor = {time, prompt: [point.x, point.y], region: body.region ?? region, points: body.points, edges: body.edges ?? [], outline: body.outline, edits: {},
       names: body.points.map((_, index) => '특징점 ' + (index + 1)), nextName: body.points.length + 1};
     resetResult();
     focusedJoint = null;
@@ -523,6 +593,7 @@ async function selectTarget(point, region = null) {
   } catch (error) {
     if (!controller.signal.aborted) status(error.message, true);
   } finally {
+    if (animalSearch === controller) animalSearch = null;
     if (request === controller) {
       busy = false;
       update();
@@ -531,12 +602,14 @@ async function selectTarget(point, region = null) {
   }
 }
 
+// 기준 프레임의 관절 위치를 수정합니다
 function editPoint(joint, x, y) {
   anchor.edits[joint] = [clamp(x), clamp(y)];
   resetResult();
   update();
   draw();
 }
+// 물체에 사용자 특징점을 추가합니다
 function addPoint(point) {
   if (!anchor) anchor = {time: video.currentTime, points: [], edits: {}, edges: [], names: [], nextName: 1};
   if (anchor.points.length >= 33) {
@@ -555,10 +628,12 @@ function addPoint(point) {
   status('특징점을 추가했어요. 오른쪽 목록에서 이름을 바꿀 수 있어요.');
 }
 
+// 물체 특징점과 이어진 연결을 삭제합니다
 function removePoint(index) {
   if (!anchor || busy || kind !== 'object' || !anchor.points[index]) return;
   anchor.points.splice(index, 1);
   anchor.names.splice(index, 1);
+  // 특징점 삭제에 따라 인덱스를 이동합니다
   const shift = value => value > index ? value - 1 : value;
   anchor.edges = anchor.edges.filter(edge => !edge.includes(index)).map(edge => edge.map(shift));
   anchor.edits = Object.fromEntries(Object.entries(anchor.edits).filter(([key]) => Number(key) !== index)
@@ -573,6 +648,7 @@ function removePoint(index) {
   draw();
 }
 
+// 두 물체 특징점 사이에 연결을 만듭니다
 function connectPoints(first, last) {
   const existing = anchor.edges.findIndex(edge => edge.includes(first) && edge.includes(last));
   if (existing >= 0) anchor.edges.splice(existing, 1);
@@ -580,6 +656,7 @@ function connectPoints(first, last) {
   status(existing >= 0 ? '두 점의 연결을 해제했어요.' : '두 점을 연결했어요.');
 }
 
+// contextmenu 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 canvas.addEventListener('contextmenu', event => {
   if (mode !== 'feature' || kind !== 'object' || video.seeking || busy || !anchor ||
       Math.abs(video.currentTime - anchor.time) >= 0.035) return;
@@ -589,6 +666,7 @@ canvas.addEventListener('contextmenu', event => {
   if (joint !== null) removePoint(joint);
 });
 
+// 포인터 누르기 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 canvas.addEventListener('pointerdown', event => {
   if (zoom.beginPan(event)) return;
 
@@ -635,6 +713,7 @@ canvas.addEventListener('pointerdown', event => {
   canvas.setPointerCapture(event.pointerId);
   draw();
 });
+// 포인터 이동 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 canvas.addEventListener('pointermove', event => {
   if (zoom.movePan(event)) return;
   if (pointGesture?.pointer === event.pointerId) {
@@ -656,6 +735,7 @@ canvas.addEventListener('pointermove', event => {
   const point = eventPoint(event);
   if (point) editPoint(drag.joint, point.x + drag.x, point.y + drag.y);
 });
+// 포인터 놓기 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 canvas.addEventListener('pointerup', event => {
   if (zoom.endPan(event)) return;
   if (pointGesture?.pointer === event.pointerId) {
@@ -678,13 +758,14 @@ canvas.addEventListener('pointerup', event => {
   const region = [Math.min(start.x,end.x), Math.min(start.y,end.y), Math.max(start.x,end.x), Math.max(start.y,end.y)];
   draw();
   if (Math.abs(end.x - start.x) < 0.02 || Math.abs(end.y - start.y) < 0.02) {
-    if (kind === 'object') void selectTarget(start);
-    else status('대상을 둘러싸는 사각형을 충분히 넓게 그려 주세요.', true);
+    void selectTarget(start);
     return;
   }
   void selectTarget({x: (start.x + end.x) / 2, y: (start.y + end.y) / 2}, region);
 });
+// lostpointercapture 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 canvas.addEventListener('lostpointercapture', event => { zoom.endPan(event); drag = regionDrag = pointGesture = null; draw(); });
+// 키 입력 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 canvas.addEventListener('keydown', event => {
   if (mode !== 'correct' || focusedJoint === null || !anchor || Math.abs(video.currentTime-anchor.time) >= 0.035) return;
   const shift = {ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,-1], ArrowDown: [0,1]}[event.key];
@@ -697,6 +778,7 @@ canvas.addEventListener('keydown', event => {
   editPoint(focusedJoint, x + shift[0] * step / box.w, y + shift[1] * step / box.h);
 });
 new ResizeObserver(draw).observe(canvas);
+// 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('custom-reset').addEventListener('click', () => {
   if (!anchor) return;
   anchor.edits = {};
@@ -704,6 +786,7 @@ $('custom-reset').addEventListener('click', () => {
   setMode('correct');
 });
 
+// 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('custom-extract').addEventListener('click', async () => {
   if (!anchor || !range || !selected.size || busy) return;
   if (file.size > 100 * 1024 * 1024) {
@@ -716,6 +799,7 @@ $('custom-extract').addEventListener('click', async () => {
   const seed = anchor;
   const controller = new AbortController();
   request = controller;
+  extraction = controller;
   busy = true;
   update();
   status('선택한 ' + kindLabel() + '의 기준 프레임 앞뒤를 추적하는 중이에요.');
@@ -723,7 +807,7 @@ $('custom-extract').addEventListener('click', async () => {
     const form = new FormData();
     form.append('video', input);
     form.append('settings', JSON.stringify({
-      ...currentRange, kind, anchor_time: seed.time, anchor: seed.points, edits: seed.edits,
+      ...currentRange, kind, anchor_time: seed.time, anchor: seed.points, edits: seed.edits, region: seed.region, prompt: seed.prompt,
     }));
     const response = await fetch('/api/custom/extract', {method: 'POST', body: form, signal: controller.signal});
     const data = await response.json();
@@ -733,10 +817,11 @@ $('custom-extract').addEventListener('click', async () => {
     status(data.tracked < data.samples.length
       ? '추적이 끊긴 프레임은 좌표를 비워 뒀어요. 결과를 영상 위에서 확인할 수 있어요.'
       : kind === 'human' ? '선택 관절을 추출했어요. 영상 위에서 확인하거나 캐릭터에 적용할 수 있어요.' :
-        '선택한 2D 점의 움직임을 추출했어요. 영상 위에서 확인하거나 JSON으로 저장할 수 있어요.');
+        (data.sam_frames ? 'SAM으로 대상 영역을 추적하고 2D 점을 추출했어요.' : '2D 점을 추출했어요. 이번 영상에는 SAM 마스크가 적용되지 않았어요.'));
   } catch (error) {
     if (!controller.signal.aborted) status(error.message, true);
   } finally {
+    if (extraction === controller) extraction = null;
     if (request === controller) {
       busy = false;
       update();
@@ -745,10 +830,12 @@ $('custom-extract').addEventListener('click', async () => {
   }
 });
 
+// 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
 $('custom-save').addEventListener('click', () => {
   if (!result || !selected.size) return;
   const joints = [...selected].sort((a,b) => a-b);
   const data = result.data;
+  // 저장할 수 있는 관절 좌표를 확인합니다
   const valid = point => point?.at(-1) >= 0.5 ? point : null;
   const json = {
     target_kind: result.kind, source_start: result.range.start, duration: data.duration,
@@ -757,6 +844,7 @@ $('custom-save').addEventListener('click', () => {
     joints: joints.map(index => ({index, name: names.get(index)})),
     ...(result.kind === 'object' ? {connections: anchor.edges.filter(edge => edge.every(index => selected.has(index)))} : {}),
     frames: data.samples.map(([time, points], index) => ({
+      ...(result.kind === 'animal' ? {states: joints.map(j => data.joint_states?.[index]?.[j] ?? null)} : {}),
       time, image: joints.map(joint => valid(data.image_samples[index][1][joint])),
       ...(result.kind === 'human' ? {pose: joints.map(joint => valid(points[joint]))} : {}),
     })),
@@ -769,7 +857,9 @@ $('custom-save').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(temporary), 1000);
 });
 
+// 사용자 지정 모션을 캐릭터에 적용하는 동작을 연결합니다
 export function mountCustomWorkspace(apply) {
+  // 클릭 이벤트에 맞춰 화면 또는 작업 상태를 갱신합니다
   $('custom-apply').addEventListener('click', async () => {
     if (!result || !selected.size || kind !== 'human') return;
     try {

@@ -20,6 +20,7 @@ export const sourceJoints = {
   rightToe: {indices: [32], label: '오른쪽 발끝'},
 };
 
+// 선택 관절의 대응 관계를 영상 위에 읽기 쉽게 표시합니다
 export function drawJointLabel(context, point, text, width, height) {
   context.save();
   context.font = '600 12px system-ui, sans-serif';

@@ -3,9 +3,12 @@ import * as THREE from 'three';
 const confidence = 0.5;
 const maxGap = 0.25;
 const windowSeconds = 0.085;
+// 표시할 수 있는 관절인지 확인합니다
 const visible = point => point.length === 4 && point.every(Number.isFinite) && point[3] >= confidence;
+// 관절에서 공간 좌표를 꺼냅니다
 const xyz = point => new THREE.Vector3(...point.slice(0, 3));
 
+// 관절 위치의 시간축 흔들림과 짧은 누락을 완화합니다
 export function stabilizePose(samples) {
   const frames = samples.map(([time, points]) => [
     time,
